@@ -1,0 +1,69 @@
+name: Scratch
+
+on:
+  push:
+    branches:
+      - 'scratch/**'
+
+permissions:
+  contents: read
+
+jobs:
+  without-fix:
+    name: New tests without the fix
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      - run: yarn install
+      - name: Use the generator and the fixtures from upstream main
+        run: |
+          git checkout 63b83ac -- src integration
+          git checkout HEAD -- integration/struct/struct-test.ts integration/simple/simple-test.ts integration/use-map-type/use-map-type-test.ts
+          git diff --stat 63b83ac -- src integration
+      - run: ./integration/pbjs.sh
+      - run: yarn jest -c jest.config.js integration/struct/ integration/simple/ integration/use-map-type/
+        env:
+          CI: true
+
+  with-fix:
+    name: Codegen and all checks with the fix
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      - run: yarn install
+      - run: ./integration/pbjs.sh
+      - run: yarn proto2ts
+      - name: Save the regenerated fixtures
+        run: |
+          git add -A integration
+          git diff --cached --binary > codegen.patch
+          git diff --cached --stat | tail -5
+          test ! -s codegen.patch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codegen
+          path: codegen.patch
+      - run: yarn test
+        env:
+          CI: true
+      - name: test esmodule interop
+        if: always()
+        working-directory: ./integration/simple-esmodule-interop
+        run: |
+          yarn install
+          yarn tsc
+          yarn jest
+        env:
+          CI: true
+      - run: yarn tsc:check
+        if: always()
+      - run: yarn format:check
+        if: always()
